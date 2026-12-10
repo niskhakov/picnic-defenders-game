@@ -115,6 +115,7 @@ function setupNet() {
   net.onSnapshot((s) => {
     game.applySnapshot(s);
     for (const [id, x, z, f, k, a, n] of s.p || []) upsertRemote(id, x, z, f, k, a, n);
+    if (s.kb) game.killsBy = s.kb; // mirror screens show the host's scoreboard
   });
   game.onGameOver = () => {
     if (SCREEN) setTimeout(refreshFame, 2500);
@@ -148,6 +149,8 @@ function netTick() {
   if (net.isLeader()) {
     const snap = game.snapshot();
     const p = window.playerProfile || {};
+    snap.kb = { ...game.killsBy };
+    if (!SCREEN && player) snap.kb[net.myId] = game.kills;
     snap.p = [];
     if (!SCREEN && player) snap.p.push([net.myId, q(me.x), q(me.z), q(me.face), p.kind, p.accent || '', p.name || '']);
     for (const [id, r] of remotes) snap.p.push([id, q(r.tx), q(r.tz), q(r.face), r.kind, r.accent || '', r.name || '']);
@@ -161,15 +164,18 @@ function netTick() {
 async function startScreen() {
   game.noPlayer = true;
   $('start').classList.add('hidden');
-  const joinUrl = location.origin + location.pathname;
+  // keep ?room= so several venues/screens can run separate games side by side
+  const joinUrl = location.origin + location.pathname + (net.ROOM !== 'main' ? `?room=${encodeURIComponent(net.ROOM)}` : '');
   const box = document.createElement('div');
   box.id = 'screen-board';
   box.innerHTML = `<div class="qr"><canvas id="qr"></canvas><b>Scan to join!</b><small>${joinUrl.replace(/^https?:\/\//, '')}</small></div>
-    <div class="board"><h3>🧺 Picnic Defenders</h3><div id="sb-wave"></div><div id="sb-players"></div><ol id="sb-list"></ol></div>
+    <div class="board"><h3>🧺 Picnic Defenders</h3><div id="sb-role"></div><div id="sb-wave"></div><div id="sb-players"></div><ol id="sb-list"></ol></div>
     <div class="board fame"><h3>🏆 Hall of Fame</h3><div id="sb-best">Loading…</div><ol id="sb-fame"></ol></div>`;
   document.body.appendChild(box);
   QRCode.toCanvas($('qr'), joinUrl, { width: 220, margin: 1, color: { dark: '#5b4636', light: '#fffaf0' } });
   await net.connect({ screen: true, animal: 'cat', nickname: 'Screen' });
+  // let presence settle first so a second screen joins as a mirror instead of briefly simulating its own game
+  await new Promise((r) => setTimeout(r, 1500));
   setupNet();
   game.start('cat');
   refreshFame();
@@ -193,6 +199,8 @@ function renderScreenBoard(list) {
 }
 function updateScreenBoard() {
   if (!SCREEN || !$('sb-list')) return;
+  $('sb-role').textContent = (net.isLeader() ? '📺 Host screen' : '🪞 Mirror screen')
+    + (net.ROOM !== 'main' ? ` · room ${net.ROOM}` : '');
   $('sb-wave').textContent = game.phase === 'idle' ? '💤 Waiting for defenders… scan the QR!'
     : game.phase === 'wave' ? `Wave ${game.wave} · 🧺 ${game.treatsLeft()}/12`
     : game.phase === 'over' ? `Picnic lost at wave ${game.wave}!` : `Next wave in ${Math.max(0, Math.ceil(game.phaseEnd - game.time))}s · 🧺 ${game.treatsLeft()}/12`;
