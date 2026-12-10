@@ -28,10 +28,18 @@
 import { createClient } from '@supabase/supabase-js';
 
 // Public by design (RLS protects the DB). Override with window.PICNIC_SUPABASE = { url, key }.
+// VITE_SUPABASE_URL may be a full URL or just the project ref; VITE_SUPABASE_PROJECT_ID also works.
+const env = import.meta.env;
+const rawUrl = String(env.VITE_SUPABASE_URL || env.VITE_SUPABASE_PROJECT_ID || env.VITE_SUPABASE_PROJECT_REF || '').trim();
 const CONFIG = Object.assign({
-  url: import.meta.env.VITE_SUPABASE_URL || 'https://YOUR-PROJECT.supabase.co',
-  key: import.meta.env.VITE_SUPABASE_ANON_KEY || 'YOUR-ANON-KEY',
+  url: !rawUrl ? 'https://YOUR-PROJECT.supabase.co'
+    : rawUrl.includes('://') ? rawUrl.replace(/\/+$/, '')
+    : `https://${rawUrl}.supabase.co`,
+  key: String(env.VITE_SUPABASE_ANON_KEY || env.VITE_SUPABASE_KEY || 'YOUR-ANON-KEY').trim(),
 }, globalThis.PICNIC_SUPABASE || {});
+if (typeof location !== 'undefined' && location.search.includes('netdebug')) {
+  console.info('[net] supabase url:', CONFIG.url, 'key set:', !CONFIG.key.includes('YOUR-'));
+}
 
 const ONLINE = !CONFIG.url.includes('YOUR-PROJECT');
 export const ROOM = (new URLSearchParams(location.search).get('room') || 'main').slice(0, 32);
