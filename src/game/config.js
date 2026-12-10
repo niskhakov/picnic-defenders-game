@@ -18,10 +18,10 @@ export function waveSize(wave, players) {
 
 export const BASE = { fireCd: 0.75, shots: 1, dmg: 1, range: 9, speed: 6, magnet: 2.4, orbit: 0, homing: 0, splash: 0, bounce: 0, pierce: 0, size: 1 };
 export const WEAPON = {
-  cat:   { proj: 'yarn',   speed: 17, cdMul: 0.8 },
+  cat:   { proj: 'yarn',   speed: 17, cdMul: 0.7 },
   dog:   { proj: 'ball',   speed: 14, bounce: 1 },
-  frog:  { proj: 'bubble', speed: 9,  pierce: 2, cdMul: 1.1 },
-  bunny: { proj: 'carrot', speed: 14, fan: 2, cdMul: 1.3 },
+  frog:  { proj: 'bubble', speed: 11, pierce: 3, cdMul: 1.05 },
+  bunny: { proj: 'carrot', speed: 14, fan: 2, cdMul: 1.5 },
 };
 export const RACCOON = {
   cub:    { hp: 3,  speed: 3.0, radius: 0.55, berries: 1 },

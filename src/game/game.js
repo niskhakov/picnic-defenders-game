@@ -336,13 +336,17 @@ export function createGame(scene, ui) {
       .filter((o) => o.d < stats.range)
       .sort((a, b) => a.d - b.d);
     if (!targets.length) return false;
-    for (let k = 0; k < stats.shots; k++) {
-      const tg = targets[k % targets.length].rc;
-      const base = Math.atan2(tg.z - me.z, tg.x - me.x) + (k >= targets.length ? (k * 0.2) : 0);
-      const fan = w.fan || 0;
-      for (let f = -fan / 2; f <= fan / 2; f++) {
-        const a = base + f * 0.28;
-        spawnProj(me, a, w, stats, by);
+    if (w.fan) {
+      // bunny: one fan aimed at the nearest raccoon; each extra shot adds one more carrot to the fan
+      const n = w.fan + 1 + (stats.shots - 1);
+      const tg = targets[0].rc, base = Math.atan2(tg.z - me.z, tg.x - me.x);
+      const step = Math.min(0.28, 1.3 / (n - 1));
+      for (let f = 0; f < n; f++) spawnProj(me, base + (f - (n - 1) / 2) * step, w, stats, by);
+    } else {
+      for (let k = 0; k < stats.shots; k++) {
+        const tg = targets[k % targets.length].rc;
+        const base = Math.atan2(tg.z - me.z, tg.x - me.x) + (k >= targets.length ? (k * 0.2) : 0);
+        spawnProj(me, base, w, stats, by);
       }
     }
     if (by == null) sfx.shoot();
