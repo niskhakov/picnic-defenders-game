@@ -82,7 +82,39 @@ export function initStart() {
   input.addEventListener('blur', () => {
     if (!input.value.trim()) input.value = profile.name;
   });
+  renderPortraits();
   sync();
+
+  // --- 3D portraits of each animal for the pick buttons (replaces the emoji) ---
+  function renderPortraits() {
+    try {
+      const S = 128;
+      renderer.setPixelRatio(1);
+      renderer.setSize(S, S, false);
+      const pc = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+      document.querySelectorAll('#pick button').forEach((b) => {
+        const m = makeAnimal(b.dataset.kind, { accent: profile.accent || undefined });
+        m.root.rotation.y = 0.45;
+        scene.add(m.root);
+        const box = new THREE.Box3().setFromObject(m.root);
+        const c = box.getCenter(new THREE.Vector3());
+        const h = box.max.y - box.min.y;
+        const fy = box.max.y - h * 0.32; // frame the head and shoulders
+        const d = (h * 0.72) / (2 * Math.tan((pc.fov * Math.PI) / 360));
+        pc.position.set(c.x, fy + h * 0.08, c.z + d);
+        pc.lookAt(c.x, fy, c.z);
+        renderer.render(scene, pc);
+        const url = renderer.domElement.toDataURL('image/png');
+        scene.remove(m.root);
+        for (const n of [...b.childNodes]) if (n.nodeType === Node.TEXT_NODE) n.remove();
+        const img = document.createElement('img');
+        img.src = url; img.alt = ''; img.draggable = false;
+        b.prepend(img);
+      });
+    } catch (e) { console.warn('portraits failed', e); }
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    canvas.width = 0; // force the preview loop to resize back
+  }
 
   // --- render loop (only while start screen is visible) ---
   const t0 = performance.now();
