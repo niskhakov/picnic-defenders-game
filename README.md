@@ -1,6 +1,6 @@
 # Picnic Defenders 🧺🦝
 
-**▶ Play: https://cozy-game-here.vercel.app** · Projector view: https://cozy-game-here.vercel.app/?screen
+**▶ Play: https://picnic-defenders.vercel.app** · Projector view: https://picnic-defenders.vercel.app/?screen
 
 A cozy low-poly co-op mobile game built in 90 minutes for **Supabase Builder Day — Seoul**.
 
