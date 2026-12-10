@@ -39,8 +39,10 @@ export function createGame(scene, ui) {
   const players = (me) => {
     const list = G.noPlayer ? [] : [me];
     for (const o of G.others.values()) list.push(o);
+    for (const b of G.bots) list.push(b);
     return list;
   };
+  G.bots = []; // AI defenders, simulated by the leader only
 
   // treats
   G.treats = treatSlots().map((s, i) => {
@@ -325,36 +327,37 @@ export function createGame(scene, ui) {
   }
 
   // ---------- player weapons ----------
-  function fire(me) {
-    const w = WEAPON[G.kind];
+  function fire(me) { return fireFrom(me, G.kind, G.stats, null); }
+  function fireFrom(me, kind, stats, by) {
+    const w = WEAPON[kind];
     const targets = G.raccoons
       .filter((rc) => rc.state !== 'bonk')
       .map((rc) => ({ rc, d: Math.hypot(rc.x - me.x, rc.z - me.z) }))
-      .filter((o) => o.d < G.stats.range)
+      .filter((o) => o.d < stats.range)
       .sort((a, b) => a.d - b.d);
     if (!targets.length) return false;
-    for (let k = 0; k < G.stats.shots; k++) {
+    for (let k = 0; k < stats.shots; k++) {
       const tg = targets[k % targets.length].rc;
       const base = Math.atan2(tg.z - me.z, tg.x - me.x) + (k >= targets.length ? (k * 0.2) : 0);
       const fan = w.fan || 0;
       for (let f = -fan / 2; f <= fan / 2; f++) {
         const a = base + f * 0.28;
-        spawnProj(me, a, w);
+        spawnProj(me, a, w, stats, by);
       }
     }
-    sfx.shoot();
+    if (by == null) sfx.shoot();
     return true;
   }
 
-  function spawnProj(me, a, w) {
+  function spawnProj(me, a, w, stats = G.stats, by = null) {
     const mesh = projGeo[w.proj]();
     mesh.position.set(me.x, 1, me.z);
     mesh.rotation.y = Math.PI / 2 - a;
     scene.add(mesh);
     G.projs.push({
       mesh, x: me.x, z: me.z, vx: Math.cos(a) * w.speed, vz: Math.sin(a) * w.speed,
-      life: G.stats.range / w.speed + 0.15, dmg: G.stats.dmg, pierce: w.pierce || 0, bounce: w.bounce || 0,
-      hit: new Set(), spin: w.proj !== 'carrot',
+      life: stats.range / w.speed + 0.15, dmg: stats.dmg, pierce: w.pierce || 0, bounce: w.bounce || 0,
+      hit: new Set(), spin: w.proj !== 'carrot', by,
     });
   }
 
@@ -371,7 +374,7 @@ export function createGame(scene, ui) {
         const rr = rc.radius * rc.root.scale.x + 0.3;
         if ((rc.x - p.x) ** 2 + (rc.z - p.z) ** 2 < rr * rr) {
           const sp = Math.hypot(p.vx, p.vz) || 1;
-          damage(rc, p.dmg, p.vx / sp, p.vz / sp);
+          damage(rc, p.dmg, p.vx / sp, p.vz / sp, p.by);
           p.hit.add(rc.id);
           burst(p.x, 1, p.z, '#ffffff', 3, 2, 0.08);
           if (p.bounce > 0) {
@@ -472,6 +475,70 @@ export function createGame(scene, ui) {
     });
   }
 
+  // ---------- AI defenders (bots) ----------
+  const BOT_NAMES = ['Mochi', 'Tofu', 'Boba', 'Dango', 'Kimchi', 'Yuzu', 'Nori', 'Bori'];
+  const BOT_KINDS = ['cat', 'dog', 'frog', 'bunny'];
+  const BOT_ACCENTS = ['#ff8fab', '#7cc6fe', '#ffd36e', '#9be3a0'];
+  const STRATS = ['guard', 'hunter', 'rescuer'];
+  const STRAT_ICON = { guard: '🛡️', hunter: '🏹', rescuer: '💖' };
+  G.setBots = (n) => {
+    n = Math.max(0, Math.min(12, n | 0));
+    while (G.bots.length < n) {
+      const k = G.bots.length, strategy = STRATS[k % 3];
+      G.bots.push({
+        id: `bot-${k}`, kind: BOT_KINDS[k % 4], accent: BOT_ACCENTS[k % 4], strategy,
+        name: `${STRAT_ICON[strategy]}${BOT_NAMES[k % 8]}`,
+        x: Math.cos(k * 2.1) * 3, z: Math.sin(k * 2.1) * 3 + 2, face: 0, fireT: Math.random(),
+        stats: { ...BASE, fireCd: BASE.fireCd * 1.15, speed: 5 },
+      });
+    }
+    G.bots.length = n;
+  };
+
+  function nearest(list, b) {
+    let best = null, bd = Infinity;
+    for (const o of list) { const d = (o.x - b.x) ** 2 + (o.z - b.z) ** 2; if (d < bd) { bd = d; best = o; } }
+    return best;
+  }
+
+  function updateBots(dt) {
+    if (G.mode === 'client' || G.phase === 'idle' || G.phase === 'over') return;
+    const alive = G.raccoons.filter((r) => r.state !== 'bonk');
+    const thieves = alive.filter((r) => r.treat);
+    G.bots.forEach((b, i) => {
+      let tx, tz;
+      const patrol = G.time * 0.5 + i * 2.1;
+      if (b.strategy === 'rescuer') {
+        // bring dropped treats home first, then chase whoever is carrying one
+        const t = nearest(G.treats.filter((t) => t.state === 'ground'), b);
+        const c = t ? null : nearest(thieves, b);
+        if (t) { tx = t.x; tz = t.z; } else if (c) { tx = c.x; tz = c.z; }
+      } else if (b.strategy === 'hunter') {
+        // chase thieves (then anyone), but keep shooting distance
+        const c = nearest(thieves, b) || nearest(alive, b);
+        if (c) {
+          const d = Math.hypot(c.x - b.x, c.z - b.z) || 1, keep = 3.5;
+          tx = c.x - ((c.x - b.x) / d) * keep; tz = c.z - ((c.z - b.z) / d) * keep;
+        }
+      } else {
+        // guard: stay near the blanket, step toward raccoons that get close
+        const c = nearest(alive.filter((r) => Math.hypot(r.x, r.z) < 10), b);
+        if (c) { tx = c.x * 0.55; tz = c.z * 0.55; }
+      }
+      if (tx === undefined) { tx = Math.cos(patrol) * 5; tz = Math.sin(patrol) * 5; }
+      const dx = tx - b.x, dz = tz - b.z, d = Math.hypot(dx, dz);
+      if (d > 0.3) {
+        const step = Math.min(d, b.stats.speed * dt);
+        b.x += (dx / d) * step; b.z += (dz / d) * step;
+        b.face = Math.atan2(dx, dz);
+      }
+      const r = Math.hypot(b.x, b.z);
+      if (r > ISLAND_R - 1) { b.x *= (ISLAND_R - 1) / r; b.z *= (ISLAND_R - 1) / r; }
+      b.fireT -= dt;
+      if (b.fireT <= 0) b.fireT = fireFrom(b, b.kind, b.stats, b.id) ? b.stats.fireCd * (WEAPON[b.kind].cdMul || 1) : 0.15;
+    });
+  }
+
   // ---------- main update ----------
   G.update = (dt, me) => {
     G.time += dt;
@@ -493,6 +560,7 @@ export function createGame(scene, ui) {
       }
       updateOrbit(dt, me);
     }
+    updateBots(dt);
     updateRaccoons(dt);
     updateProjs(dt);
     if (sim) updateTreats(dt, me); else clientTreats(dt);

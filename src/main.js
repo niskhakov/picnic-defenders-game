@@ -11,6 +11,8 @@ import QRCode from 'qrcode';
 import '../style.css';
 
 const SCREEN = new URLSearchParams(location.search).has('screen');
+// AI defenders simulated by the leader: ?bots=3 (projector: B adds, N removes)
+let BOTS = Math.max(0, Math.min(12, parseInt(new URLSearchParams(location.search).get('bots'), 10) || 0));
 
 const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -91,7 +93,8 @@ function myInput() {
   return { x: q(me.x), z: q(me.z), f: q(me.face), k: p.kind, a: p.accent || '', n: p.name || '', h: game.myHits };
 }
 function setupNet() {
-  game.players = net.playerCount;
+  game.players = () => net.playerCount() + game.bots.length;
+  game.setBots(BOTS);
   const syncMode = () => {
     if (!net.isOnline()) game.mode = 'solo';
     else if (net.isLeader()) { if (game.mode === 'client') game.becomeLeader(); else game.mode = 'leader'; }
@@ -101,7 +104,7 @@ function setupNet() {
   net.onLeaderChange(syncMode);
   net.onPlayers((list) => {
     const ids = new Set(list.map((p) => p.id));
-    for (const id of [...remotes.keys()]) if (!ids.has(id)) dropRemote(id);
+    for (const id of [...remotes.keys()]) if (!ids.has(id) && !id.startsWith('bot-')) dropRemote(id);
     renderScreenBoard(list);
   });
   // leader: everyone else's position + damage reports
@@ -116,10 +119,13 @@ function setupNet() {
     game.applySnapshot(s);
     for (const [id, x, z, f, k, a, n] of s.p || []) upsertRemote(id, x, z, f, k, a, n);
     if (s.kb) game.killsBy = s.kb; // mirror screens show the host's scoreboard
+    const inSnap = new Set((s.p || []).map((e) => e[0]));
+    for (const id of [...remotes.keys()]) if (id.startsWith('bot-') && !inSnap.has(id)) dropRemote(id);
   });
   game.onGameOver = () => {
     if (SCREEN) setTimeout(refreshFame, 2500);
     if (!net.isLeader()) return;
+    if (!net.getPlayers().some((p) => !p.screen)) return; // bots-only demo rounds don't go to the Hall of Fame
     const list = net.getPlayers().filter((p) => !p.screen);
     net.saveRun({
       wave: game.wave, treatsLeft: 0, maxPlayers: list.length,
@@ -134,7 +140,7 @@ function setupNet() {
 let emptyFor = 0;
 function idleCheck(dt) {
   if (game.mode !== 'leader' || !net.isOnline()) return;
-  const active = net.getPlayers().filter((p) => !p.screen).length;
+  const active = net.getPlayers().filter((p) => !p.screen).length + game.bots.length;
   if (active === 0) {
     emptyFor += dt;
     if (emptyFor > 3 && game.phase !== 'idle') game.toIdle();
@@ -156,7 +162,8 @@ function netTick() {
     if (!SCREEN && player) snap.kb[net.myId] = game.kills;
     snap.p = [];
     if (!SCREEN && player) snap.p.push([net.myId, q(me.x), q(me.z), q(me.face), p.kind, p.accent || '', p.name || '']);
-    for (const [id, r] of remotes) snap.p.push([id, q(r.tx), q(r.tz), q(r.face), r.kind, r.accent || '', r.name || '']);
+    for (const [id, r] of remotes) if (!id.startsWith('bot-')) snap.p.push([id, q(r.tx), q(r.tz), q(r.face), r.kind, r.accent || '', r.name || '']);
+    for (const b of game.bots) snap.p.push([b.id, q(b.x), q(b.z), q(b.face), b.kind, b.accent, b.name]);
     net.sendSnapshot(snap);
   } else if (player) {
     net.sendInput(myInput());
@@ -204,6 +211,22 @@ function renderScreenBoard(list) {
   const ps = list.filter((p) => !p.screen);
   $('sb-players').textContent = `👥 ${ps.length} defender${ps.length === 1 ? '' : 's'} online`;
 }
+function botRows() {
+  const known = new Set();
+  const rows = [];
+  for (const b of game.bots) { known.add(b.id); rows.push({ n: b.name, a: b.kind, k: game.killsBy[b.id] || 0 }); }
+  // mirror screens only know bots from snapshots
+  for (const [id, r] of remotes) if (id.startsWith('bot-') && !known.has(id)) rows.push({ n: r.name, a: r.kind, k: game.killsBy[id] || 0 });
+  return rows;
+}
+function syncBots() {
+  // leader: draw bots locally and broadcast them like players
+  for (const b of game.bots) upsertRemote(b.id, b.x, b.z, b.face, b.kind, b.accent, b.name);
+  if (game.mode !== 'client') {
+    const ids = new Set(game.bots.map((b) => b.id));
+    for (const id of [...remotes.keys()]) if (id.startsWith('bot-') && !ids.has(id)) dropRemote(id);
+  }
+}
 function updateScreenBoard() {
   if (!SCREEN || !$('sb-list')) return;
   $('sb-role').textContent = (net.isLeader() ? '📺 Host screen' : '🪞 Mirror screen')
@@ -213,6 +236,7 @@ function updateScreenBoard() {
     : game.phase === 'over' ? `Picnic lost at wave ${game.wave}!` : `Next wave in ${Math.max(0, Math.ceil(game.phaseEnd - game.time))}s · 🧺 ${game.treatsLeft()}/12`;
   const rows = net.getPlayers().filter((p) => !p.screen)
     .map((p) => ({ n: p.nickname, a: p.animal, k: game.killsBy[p.id] || 0 }))
+    .concat(botRows())
     .sort((a, b) => b.k - a.k).slice(0, 8);
   const em = { cat: '🐱', dog: '🐶', frog: '🐸', bunny: '🐰' };
   $('sb-list').innerHTML = rows.map((r) => `<li>${em[r.a] || '🐾'} ${r.n.replace(/[<>&]/g, '')} <b>${r.k} 🦝</b></li>`).join('');
@@ -270,6 +294,7 @@ function frame() {
   }
   idleCheck(dt);
   game.update(dt, me);
+  if (game.mode !== 'client') syncBots();
   updateRemotes(dt, t);
   updateFx(dt);
   netTick();
@@ -327,7 +352,16 @@ $('restart').addEventListener('click', () => {
   // in multiplayer the leader restarts the round automatically
   if (game.mode === 'solo') game.reset();
 });
-if (SCREEN) startScreen();
+if (SCREEN) {
+  startScreen();
+  addEventListener('keydown', (e) => {
+    if (e.key === 'b' || e.key === 'B') BOTS = Math.min(12, BOTS + 1);
+    else if (e.key === 'n' || e.key === 'N') BOTS = Math.max(0, BOTS - 1);
+    else return;
+    game.setBots(BOTS);
+    ui.toast(`🤖 ${BOTS} AI defender${BOTS === 1 ? '' : 's'}`);
+  });
+}
 // after an auto-update reload, jump straight back into the game with the saved profile
 else if (net.reloadedForUpdate) $('play').click();
 
