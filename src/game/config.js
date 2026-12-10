@@ -9,9 +9,11 @@ export function mulberry32(a) {
   };
 }
 
-// Wave size scales with the number of people playing right now.
+// Wave size scales with the number of people playing right now: every player gets roughly the
+// same load (~3 + 2/wave raccoons), so one player can carry a wave alone and a crowd gets a horde.
 export function waveSize(wave, players) {
-  return Math.min(140, Math.round(4 + wave * 2 + players * (2 + wave * 1.2)));
+  const p = Math.max(1, players || 1);
+  return Math.min(140, Math.round(2 + p * (3 + wave * 2)));
 }
 
 export const BASE = { fireCd: 0.75, shots: 1, dmg: 1, range: 9, speed: 6, magnet: 2.4, orbit: 0 };
