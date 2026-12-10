@@ -129,6 +129,20 @@ function setupNet() {
     });
   };
 }
+// pause the world when no one is playing; restart from wave 1 when someone joins
+let emptyFor = 0;
+function idleCheck(dt) {
+  if (game.mode !== 'leader' || !net.isOnline()) return;
+  const active = net.getPlayers().filter((p) => !p.screen).length;
+  if (active === 0) {
+    emptyFor += dt;
+    if (emptyFor > 3 && game.phase !== 'idle') game.toIdle();
+  } else {
+    emptyFor = 0;
+    if (game.phase === 'idle') game.start(game.kind);
+  }
+}
+
 function netTick() {
   if (!net.isOnline()) return;
   if (net.isLeader()) {
@@ -179,7 +193,8 @@ function renderScreenBoard(list) {
 }
 function updateScreenBoard() {
   if (!SCREEN || !$('sb-list')) return;
-  $('sb-wave').textContent = game.phase === 'wave' ? `Wave ${game.wave} · 🧺 ${game.treatsLeft()}/12`
+  $('sb-wave').textContent = game.phase === 'idle' ? '💤 Waiting for defenders… scan the QR!'
+    : game.phase === 'wave' ? `Wave ${game.wave} · 🧺 ${game.treatsLeft()}/12`
     : game.phase === 'over' ? `Picnic lost at wave ${game.wave}!` : `Next wave in ${Math.max(0, Math.ceil(game.phaseEnd - game.time))}s · 🧺 ${game.treatsLeft()}/12`;
   const rows = net.getPlayers().filter((p) => !p.screen)
     .map((p) => ({ n: p.nickname, a: p.animal, k: game.killsBy[p.id] || 0 }))
@@ -238,6 +253,7 @@ function frame() {
   } else {
     camTarget.set(Math.sin(t * 0.15) * 4, 0, Math.cos(t * 0.15) * 4);
   }
+  idleCheck(dt);
   game.update(dt, me);
   updateRemotes(dt, t);
   updateFx(dt);

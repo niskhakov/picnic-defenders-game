@@ -119,6 +119,16 @@ export function createGame(scene, ui) {
     resetLocal();
     G.start(G.kind);
   };
+  // nobody is playing: clear the field and wait (leader only; snapshot carries ph:'idle')
+  G.toIdle = () => {
+    for (const rc of G.raccoons) { scene.remove(rc.root); if (rc.treat) rc.treat = null; }
+    for (const p of G.projs) scene.remove(p.mesh);
+    G.raccoons = []; G.projs = []; G.queue = [];
+    G.treats.forEach(setTreatHome);
+    G.applied = {}; G.killsBy = {};
+    G.wave = 0;
+    G.phase = 'idle';
+  };
   function resetLocal() {
     for (const b of G.berries) scene.remove(b.mesh);
     G.berries = [];
