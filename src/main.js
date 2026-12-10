@@ -117,6 +117,7 @@ function setupNet() {
     for (const [id, x, z, f, k, a, n] of s.p || []) upsertRemote(id, x, z, f, k, a, n);
   });
   game.onGameOver = () => {
+    if (SCREEN) setTimeout(refreshFame, 2500);
     if (!net.isLeader()) return;
     const list = net.getPlayers().filter((p) => !p.screen);
     net.saveRun({
@@ -150,12 +151,26 @@ async function startScreen() {
   const box = document.createElement('div');
   box.id = 'screen-board';
   box.innerHTML = `<div class="qr"><canvas id="qr"></canvas><b>Scan to join!</b><small>${joinUrl.replace(/^https?:\/\//, '')}</small></div>
-    <div class="board"><h3>🧺 Picnic Defenders</h3><div id="sb-wave"></div><div id="sb-players"></div><ol id="sb-list"></ol></div>`;
+    <div class="board"><h3>🧺 Picnic Defenders</h3><div id="sb-wave"></div><div id="sb-players"></div><ol id="sb-list"></ol></div>
+    <div class="board fame"><h3>🏆 Hall of Fame</h3><div id="sb-best">Loading…</div><ol id="sb-fame"></ol></div>`;
   document.body.appendChild(box);
   QRCode.toCanvas($('qr'), joinUrl, { width: 220, margin: 1, color: { dark: '#5b4636', light: '#fffaf0' } });
   await net.connect({ screen: true, animal: 'cat', nickname: 'Screen' });
   setupNet();
   game.start('cat');
+  refreshFame();
+  setInterval(refreshFame, 20000);
+}
+// all-time records from Postgres (runs + top_defenders view)
+async function refreshFame() {
+  if (!$('sb-best')) return;
+  const [runs, defs] = await Promise.all([net.topRuns(1), net.topDefenders(5)]);
+  const best = runs[0];
+  $('sb-best').textContent = best
+    ? `Best run: wave ${best.wave_reached} with ${best.max_players} defender${best.max_players === 1 ? '' : 's'}`
+    : 'No runs yet. Be the first!';
+  const esc = (v) => String(v).replace(/[<>&]/g, '');
+  $('sb-fame').innerHTML = defs.map((d) => `<li>${esc(d.nickname)} <b>${d.bops} 🦝</b></li>`).join('');
 }
 function renderScreenBoard(list) {
   if (!SCREEN || !$('sb-players')) return;

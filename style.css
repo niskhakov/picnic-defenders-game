@@ -212,3 +212,5 @@ button, input { font-family: inherit; color: inherit; }
 #desktop-hint b { color: var(--ink, #3d2b1f); }
 #desktop-hint.fade { opacity: 0; }
 @media (pointer: coarse) { #desktop-hint { display: none; } }
+#screen-board .fame #sb-best { font-weight: 800; color: #c2577a; }
+@media (max-height: 760px) { #screen-board .qr canvas { width: 160px !important; height: 160px !important; } }
