@@ -305,6 +305,21 @@ $('play').addEventListener('click', async () => {
   await net.connect({ animal: profile.kind, nickname: profile.name });
   setupNet();
   game.start(profile.kind);
+  // came back from an update reload: restore personal progress and position
+  const saved = net.restoreAfterReload('me');
+  if (saved) {
+    const { x, z, ...rest } = saved;
+    Object.assign(game, rest);
+    if (Number.isFinite(x)) { me.x = x; me.z = z; }
+  }
+});
+// right before an auto-update reload, stash personal progress (this tab only)
+net.onBeforeReload(() => {
+  if (!player) return;
+  net.saveForReload('me', {
+    level: game.level, xp: game.xp, need: game.need, stats: game.stats,
+    kills: game.kills, saves: game.saves, x: me.x, z: me.z,
+  });
 });
 $('restart').addEventListener('click', () => {
   $('over').classList.add('hidden');
@@ -313,6 +328,8 @@ $('restart').addEventListener('click', () => {
   if (game.mode === 'solo') game.reset();
 });
 if (SCREEN) startScreen();
+// after an auto-update reload, jump straight back into the game with the saved profile
+else if (net.reloadedForUpdate) $('play').click();
 
 initInput(canvas);
 requestAnimationFrame(frame);
