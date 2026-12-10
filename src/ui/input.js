@@ -10,6 +10,23 @@ let pid = null;
 let mouse = null; // { pid } while left mouse button held
 const MAX = 45;
 const MOVE_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']);
+// Physical key position (e.code) so WASD works on any layout (Russian ЦФЫВ, Korean ㅈㅁㄴㅇ, AZERTY...).
+const CODE_KEYS = {
+  KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd',
+  ArrowUp: 'arrowup', ArrowDown: 'arrowdown', ArrowLeft: 'arrowleft', ArrowRight: 'arrowright',
+};
+// Fallback by character when e.code is missing.
+const CHAR_KEYS = { 'ц': 'w', 'ф': 'a', 'ы': 's', 'в': 'd', 'ㅈ': 'w', 'ㅁ': 'a', 'ㄴ': 's', 'ㅇ': 'd' };
+const keyOf = (e) => {
+  if (CODE_KEYS[e.code]) return CODE_KEYS[e.code];
+  const k = (e.key || '').toLowerCase();
+  return CHAR_KEYS[k] || k;
+};
+const digitOf = (e) => {
+  const m = /^(?:Digit|Numpad)([1-9])$/.exec(e.code || '');
+  if (m) return Number(m[1]);
+  return e.key >= '1' && e.key <= '9' && e.key.length === 1 ? Number(e.key) : 0;
+};
 const FINE = matchMedia('(pointer: fine)').matches;
 
 const typing = (e) => {
@@ -73,7 +90,7 @@ export function initInput(canvas) {
       if (e.key === 'Enter' && e.target.id === 'nickname') { e.preventDefault(); e.target.blur(); clickId('play'); }
       return;
     }
-    const k = e.key.toLowerCase();
+    const k = keyOf(e);
     if (MOVE_KEYS.has(k)) {
       e.preventDefault();
       keys.add(k); keyAxis();
@@ -85,8 +102,9 @@ export function initInput(canvas) {
       else if (visible('over')) { e.preventDefault(); clickId('restart'); }
       return;
     }
-    if (k >= '1' && k <= '9' && visible('upgrades')) {
-      const btn = document.querySelectorAll('#upgrades button')[Number(k) - 1];
+    const n = digitOf(e);
+    if (n && visible('upgrades')) {
+      const btn = document.querySelectorAll('#upgrades button')[n - 1];
       if (btn) {
         e.preventDefault();
         btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
@@ -94,7 +112,7 @@ export function initInput(canvas) {
     }
   });
   window.addEventListener('keyup', (e) => {
-    keys.delete(e.key.toLowerCase());
+    keys.delete(keyOf(e));
     keyAxis();
   });
   const reset = () => {
