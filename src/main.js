@@ -144,8 +144,11 @@ function idleCheck(dt) {
   }
 }
 
+let screenReady = false;
 function netTick() {
   if (!net.isOnline()) return;
+  // a fresh screen must not broadcast its empty world over a running game while it catches up
+  if (SCREEN && !screenReady && net.getPlayers().length > 1) return;
   if (net.isLeader()) {
     const snap = game.snapshot();
     const p = window.playerProfile || {};
@@ -173,11 +176,15 @@ async function startScreen() {
     <div class="board fame"><h3>🏆 Hall of Fame</h3><div id="sb-best">Loading…</div><ol id="sb-fame"></ol></div>`;
   document.body.appendChild(box);
   QRCode.toCanvas($('qr'), joinUrl, { width: 220, margin: 1, color: { dark: '#5b4636', light: '#fffaf0' } });
+  // join as a mirror first, catch up with the running game, then take over as host without a reset
+  const gotSnap = new Promise((r) => net.onSnapshot(() => r()));
   await net.connect({ screen: true, animal: 'cat', nickname: 'Screen' });
-  // let presence settle first so a second screen joins as a mirror instead of briefly simulating its own game
-  await new Promise((r) => setTimeout(r, 1500));
   setupNet();
   game.start('cat');
+  await Promise.race([gotSnap, new Promise((r) => setTimeout(r, 2500))]);
+  await new Promise((r) => setTimeout(r, 300));
+  screenReady = true;
+  net.updateMe({ ready: true });
   refreshFame();
   setInterval(refreshFame, 20000);
 }

@@ -109,6 +109,9 @@ export async function connect({ screen = false, animal = 'cat', nickname = '' } 
     animal,
     nickname: String(nickname || '').slice(0, 16) || animal,
     joinedAt: Date.now(),
+    // a screen only claims leadership once it has caught up with the running game (updateMe({ ready: true }))
+    ready: !screen,
+    build: runningBundle() || 'dev',   // lets the leader see who already runs the new deploy
   };
   players = [me];
   if (!ONLINE) {
@@ -260,7 +263,7 @@ function onPresenceSync() {
   const list = [];
   for (const key of Object.keys(state)) {
     const p = state[key][0];
-    if (p && p.id) list.push({ id: p.id, screen: !!p.screen, bot: !!p.bot, animal: p.animal, nickname: p.nickname, joinedAt: p.joinedAt || 0 });
+    if (p && p.id) list.push({ id: p.id, screen: !!p.screen, bot: !!p.bot, ready: p.ready !== false, build: p.build || '', animal: p.animal, nickname: p.nickname, joinedAt: p.joinedAt || 0 });
   }
   if (!list.find((p) => p.id === myId)) list.push(me);
   players = list;
@@ -272,8 +275,9 @@ function onPresenceSync() {
 function electLeader() {
   // bots (tools/bots.mjs) can't simulate — never elect them while a real client exists
   const real = players.filter((p) => !p.bot);
+  const pri = (p) => (p.screen && p.ready ? 1 : 0); // ready screens first
   const sorted = [...(real.length ? real : players)].sort((a, b) =>
-    (b.screen - a.screen) || (a.joinedAt - b.joinedAt) || (a.id < b.id ? -1 : 1));
+    (pri(b) - pri(a)) || (a.joinedAt - b.joinedAt) || (a.id < b.id ? -1 : 1));
   const next = sorted[0]?.id || myId;
   if (next === leaderId) return;
   const was = isLeader();
@@ -316,14 +320,19 @@ function startTimers() {
 // sync (leave event) will re-elect. Expose staleness so the UI can show "reconnecting…".
 export const snapshotAgeMs = () => (lastSnapAt ? performance.now() - lastSnapAt : Infinity);
 
-// ---------- auto-update: reload everyone when a new Vercel deploy is live ----------
+// ---------- auto-update without interrupting the game ----------
 // Compares the bundle referenced by the live index.html with the one this page runs.
-// The first client to notice tells the others over Realtime. Reload waits for a safe
-// moment (not mid-wave), so a deploy during the event doesn't wreck a running wave.
+// The first client to notice tells the others over Realtime. Then:
+//  • non-leaders reload right away (world lives on the leader; they're back in ~1-2s
+//    and catch up from the next snapshot; personal progress via saveForReload());
+//  • the leader waits until every other player already runs the new build, then reloads;
+//    a phone takes over meanwhile (game.becomeLeader) and the screen reclaims leadership
+//    once it has caught up (ready flag), so the running wave survives.
 const UPDATE_POLL_MS = 20000;
-const MAX_WAIT_MS = 120000;           // reload anyway after 2 min even if waves keep going
+const LEADER_MAX_WAIT_MS = 90000;     // leader reloads anyway after 90s (e.g. stale old-version tabs)
 const RELOAD_FLAG = 'pd-reloaded-for-update';
-let updateTimer = null, updateFoundAt = 0, updateChecking = false, announced = false;
+const STASH = 'pd-stash:';
+let updateTimer = null, updateFoundAt = 0, updateChecking = false, announced = false, liveBundle = null;
 
 /** true on the first load after an auto-update reload — main.js can skip the start screen */
 export const reloadedForUpdate = (() => {
@@ -334,7 +343,23 @@ let autoReload = true;
 export const setAutoReload = (v) => { autoReload = !!v; };
 const updateCbs = [];
 export const onUpdateAvailable = (cb) => updateCbs.push(cb);
+const beforeReloadCbs = [];
+/** called right before an update reload — stash personal progress here with saveForReload() */
+export const onBeforeReload = (cb) => beforeReloadCbs.push(cb);
+/** keep a JSON-able value across the update reload (sessionStorage, this tab only) */
+export function saveForReload(key, value) {
+  try { sessionStorage.setItem(STASH + key, JSON.stringify(value)); } catch { /* private mode */ }
+}
+/** read (once) what was saved before the update reload, or null */
+export function restoreAfterReload(key) {
+  try {
+    const v = sessionStorage.getItem(STASH + key);
+    sessionStorage.removeItem(STASH + key);
+    return v ? JSON.parse(v) : null;
+  } catch { return null; }
+}
 export function reloadNow() {
+  beforeReloadCbs.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
   try { sessionStorage.setItem(RELOAD_FLAG, '1'); } catch { /* private mode */ }
   location.reload();
 }
@@ -355,6 +380,7 @@ export async function checkForUpdate() {
     const live = res.ok ? bundleOf(await res.text()) : null;
     if (live && live !== mine) {
       updateFoundAt = performance.now();
+      liveBundle = live;
       console.info('[net] new version deployed:', live);
       if (!announced && ONLINE && stateCh) { announced = true; stateCh.send({ type: 'broadcast', event: 'evt', payload: { type: 'update', from: myId } }); }
       updateCbs.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
@@ -364,9 +390,18 @@ export async function checkForUpdate() {
 }
 
 function safeToReload() {
+  if (!ONLINE || !isLeader()) return true;       // clients hold no world state → reload any time
+  const others = players.filter((p) => p.id !== myId && !p.bot);
+  if (others.length) {
+    // hand the world over: wait until everyone else is already on the new build and caught up
+    const now = performance.now();
+    const allNew = others.every((p) => p.build === liveBundle && p.ready
+      && (p.screen || now - (lastInputAt.get(p.id) ?? -1e9) < 3000)); // back in the game, not on the start screen
+    return allNew || performance.now() - updateFoundAt > LEADER_MAX_WAIT_MS;
+  }
+  // alone (nobody to hand over to): don't kill a running wave
   if (typeof document !== 'undefined' && document.hidden) return true;
-  const ph = lastSnap?.ph;                       // 'wave' | 'break' | 'over' (from game.snapshot())
-  return ph !== 'wave' || performance.now() - updateFoundAt > MAX_WAIT_MS;
+  return lastSnap?.ph !== 'wave' || performance.now() - updateFoundAt > LEADER_MAX_WAIT_MS;
 }
 
 function watchForUpdates() {
@@ -374,8 +409,8 @@ function watchForUpdates() {
   const tick = async () => {
     await checkForUpdate();
     if (updateFoundAt && autoReload && safeToReload()) {
-      // stagger so the leader handoff isn't a stampede
-      setTimeout(reloadNow, (isLeader() ? 2500 : 0) + Math.random() * 1500);
+      // small stagger so phones don't all hit Vercel/Realtime in the same instant
+      setTimeout(reloadNow, isLeader() ? 500 : Math.random() * 1500);
       return;
     }
     updateTimer = setTimeout(tick, updateFoundAt ? 1000 : UPDATE_POLL_MS + Math.random() * 5000);

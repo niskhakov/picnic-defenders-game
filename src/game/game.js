@@ -603,6 +603,7 @@ export function createGame(scene, ui) {
   G.becomeLeader = () => {
     G.mode = 'leader';
     G.queue = [];
+    G.nextId = Math.max(G.nextId, ...G.raccoons.map((rc) => rc.id + 1));
     for (const rc of G.raccoons) {
       rc.x = rc.tx; rc.z = rc.tz; rc.target = null;
       if (rc.state === 'out') rc.exit = exitPoint(rc.x, rc.z);
