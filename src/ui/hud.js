@@ -41,9 +41,10 @@ export const ui = {
     }
   },
   upgradesOpen: () => !$('upgrades').classList.contains('hidden'),
-  showUpgrades(pool, pick) {
+  showUpgrades(pool, pick, { legendary = false } = {}) {
     const el = $('upgrades');
-    el.innerHTML = '<div class="title">Level up! Pick one ✨</div><div class="cards"></div>';
+    el.classList.toggle('legendary', legendary);
+    el.innerHTML = `<div class="title">${legendary ? '🌟 Legendary! Pick one' : 'Level up! Pick one ✨'}</div><div class="cards"></div>`;
     const cards = el.querySelector('.cards');
     for (const u of pool) {
       const b = document.createElement('button');

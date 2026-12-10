@@ -173,6 +173,11 @@ button, input { font-family: inherit; color: inherit; }
 #upgrades button:nth-child(3) .ico { background: #fff0cc; }
 #upgrades .nm { font-size: 15px; font-weight: 900; line-height: 1.1; }
 #upgrades .ds { font-size: 12px; font-weight: 700; color: var(--ink2); line-height: 1.2; }
+#upgrades.legendary .title { color: #ffe08a; text-shadow: 0 2px 0 rgba(120, 70, 0, .45), 0 0 16px rgba(255, 200, 60, .9); }
+#upgrades.legendary button {
+  background: linear-gradient(160deg, #fff6d6, #ffe3a3); box-shadow: 0 5px 0 #e0a83c, 0 0 0 3px #ffd36e, 0 10px 24px rgba(255, 170, 40, .45);
+}
+#upgrades.legendary .ico { background: #fff !important; box-shadow: 0 0 14px rgba(255, 200, 60, .9); animation: wobble 1.6s ease-in-out infinite; }
 @keyframes cardUp { from { transform: translateY(60px) scale(.9); opacity: 0; } }
 
 /* ---------- game over ---------- */

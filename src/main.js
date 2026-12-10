@@ -342,7 +342,7 @@ $('play').addEventListener('click', async () => {
 net.onBeforeReload(() => {
   if (!player) return;
   net.saveForReload('me', {
-    level: game.level, xp: game.xp, need: game.need, stats: game.stats,
+    level: game.level, xp: game.xp, need: game.need, stats: game.stats, legends: game.legends,
     kills: game.kills, saves: game.saves, x: me.x, z: me.z,
   });
 });

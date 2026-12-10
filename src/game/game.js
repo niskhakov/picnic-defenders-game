@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { makeRaccoonBaked, bakedMat, flashMat, part } from '../scene/models.js';
 import { ISLAND_R, makeTreat, treatSlots } from '../scene/world.js';
 import { burst, sfx } from '../scene/fx.js';
-import { mulberry32, waveSize, BASE, WEAPON, RACCOON, PATHS, UPGRADES } from './config.js';
+import { mulberry32, waveSize, BASE, WEAPON, RACCOON, PATHS, UPGRADES, LEGENDARY, LEGEND_EVERY } from './config.js';
 
 export { mulberry32, waveSize };
 
@@ -134,7 +134,7 @@ export function createGame(scene, ui) {
   function resetLocal() {
     for (const b of G.berries) scene.remove(b.mesh);
     G.berries = [];
-    Object.assign(G, { stats: { ...BASE }, level: 1, xp: 0, need: 5, kills: 0, saves: 0, pendingUpgrades: 0, myHits: {} });
+    Object.assign(G, { stats: { ...BASE }, level: 1, xp: 0, need: 5, kills: 0, saves: 0, pendingUpgrades: 0, myHits: {}, legends: [] });
     ui.hideUpgrades();
     document.getElementById('over')?.classList.add('hidden');
   }
@@ -353,10 +353,13 @@ export function createGame(scene, ui) {
     const mesh = projGeo[w.proj]();
     mesh.position.set(me.x, 1, me.z);
     mesh.rotation.y = Math.PI / 2 - a;
+    if (stats.size > 1) mesh.scale.multiplyScalar(stats.size);
     scene.add(mesh);
     G.projs.push({
       mesh, x: me.x, z: me.z, vx: Math.cos(a) * w.speed, vz: Math.sin(a) * w.speed,
-      life: stats.range / w.speed + 0.15, dmg: stats.dmg, pierce: w.pierce || 0, bounce: w.bounce || 0,
+      life: (stats.range / w.speed + 0.15) * (stats.homing ? 1.6 : 1), dmg: stats.dmg,
+      pierce: (w.pierce || 0) + (stats.pierce || 0), bounce: (w.bounce || 0) + (stats.bounce || 0),
+      homing: stats.homing || 0, splash: stats.splash || 0, size: stats.size || 1,
       hit: new Set(), spin: w.proj !== 'carrot', by,
     });
   }
@@ -365,6 +368,24 @@ export function createGame(scene, ui) {
     for (let i = G.projs.length - 1; i >= 0; i--) {
       const p = G.projs[i];
       p.life -= dt;
+      if (p.homing) {
+        // steer toward the nearest raccoon this shot hasn't hit yet
+        let best = null, bd = 100;
+        for (const rc of G.raccoons) {
+          if (rc.state === 'bonk' || p.hit.has(rc.id)) continue;
+          const d = (rc.x - p.x) ** 2 + (rc.z - p.z) ** 2;
+          if (d < bd) { bd = d; best = rc; }
+        }
+        if (best) {
+          const sp = Math.hypot(p.vx, p.vz) || 1;
+          const cur = Math.atan2(p.vz, p.vx), want = Math.atan2(best.z - p.z, best.x - p.x);
+          let da = want - cur; da = Math.atan2(Math.sin(da), Math.cos(da));
+          const a = cur + Math.max(-1, Math.min(1, da)) * Math.min(Math.abs(da), 8 * dt);
+          p.vx = Math.cos(a) * sp; p.vz = Math.sin(a) * sp;
+          p.mesh.rotation.y = Math.PI / 2 - a;
+        }
+        if (Math.random() < dt * 14) burst(p.x, 1, p.z, '#ff8fb8', 1, 0.6, 0.06);
+      }
       p.x += p.vx * dt; p.z += p.vz * dt;
       p.mesh.position.set(p.x, 1, p.z);
       if (p.spin) { p.mesh.rotation.x += dt * 12; p.mesh.rotation.z += dt * 9; }
@@ -377,6 +398,15 @@ export function createGame(scene, ui) {
           damage(rc, p.dmg, p.vx / sp, p.vz / sp, p.by);
           p.hit.add(rc.id);
           burst(p.x, 1, p.z, '#ffffff', 3, 2, 0.08);
+          if (p.splash) {
+            const R = 2.4 * p.size, sd = Math.max(1, Math.ceil(p.dmg * 0.6));
+            for (const o of G.raccoons) {
+              if (o === rc || o.state === 'bonk') continue;
+              const dx = o.x - p.x, dz = o.z - p.z, d = Math.hypot(dx, dz);
+              if (d < R) damage(o, sd, dx / (d || 1), dz / (d || 1), p.by);
+            }
+            burst(p.x, 1, p.z, '#ffb347', 10, 4, 0.12);
+          }
           if (p.bounce > 0) {
             p.bounce--;
             const next = G.raccoons.filter((o) => o.state !== 'bonk' && !p.hit.has(o.id))
@@ -385,7 +415,7 @@ export function createGame(scene, ui) {
               const a = Math.atan2(next.z - p.z, next.x - p.x);
               p.vx = Math.cos(a) * sp; p.vz = Math.sin(a) * sp; p.life = 0.8;
             } else dead = true;
-          } else if (p.pierce > 0) p.pierce--;
+          } else if (p.pierce > 0) { p.pierce--; if (p.homing) p.life = Math.max(p.life, 0.6); }
           else dead = true;
         }
       }
@@ -432,7 +462,9 @@ export function createGame(scene, ui) {
     G.berries.push({ mesh, x, z, y: 0.5, vx: Math.cos(a) * s, vz: Math.sin(a) * s, vy: 5, pull: false });
   }
 
+  let lastMe = null;
   function updateBerries(dt, me) {
+    lastMe = me;
     for (let i = G.berries.length - 1; i >= 0; i--) {
       const b = G.berries[i];
       const d = Math.hypot(me.x - b.x, me.z - b.z);
@@ -466,13 +498,25 @@ export function createGame(scene, ui) {
 
   function offerUpgrade() {
     if (ui.upgradesOpen()) return;
-    const pool = UPGRADES.slice().sort(() => Math.random() - 0.5).slice(0, 3);
+    G.legends ||= [];
+    // the level this pick belongs to (pending picks are offered oldest first)
+    const lvl = G.level - G.pendingUpgrades + 1;
+    const legendPool = LEGENDARY.filter((l) => !G.legends.includes(l.id));
+    const legendary = lvl % LEGEND_EVERY === 0 && legendPool.length > 0;
+    const pool = (legendary ? legendPool : UPGRADES).slice().sort(() => Math.random() - 0.5).slice(0, 3);
+    if (legendary) { sfx.level(); ui.banner('🌟 Legendary level!', 1400); }
     ui.showUpgrades(pool, (u) => {
       u.apply(G.stats);
+      if (legendary) {
+        G.legends.push(u.id);
+        ui.toast(`${u.icon} ${u.name} unlocked!`);
+        const me = lastMe;
+        if (me) burst(me.x, 1.5, me.z, '#ffd36e', 26, 7);
+      }
       G.pendingUpgrades--;
       ui.hideUpgrades();
       if (G.pendingUpgrades > 0) setTimeout(offerUpgrade, 150);
-    });
+    }, { legendary });
   }
 
   // ---------- AI defenders (bots) ----------

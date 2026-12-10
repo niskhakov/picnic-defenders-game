@@ -16,7 +16,7 @@ export function waveSize(wave, players) {
   return Math.min(140, Math.round(2 + p * (3 + wave * 2)));
 }
 
-export const BASE = { fireCd: 0.75, shots: 1, dmg: 1, range: 9, speed: 6, magnet: 2.4, orbit: 0 };
+export const BASE = { fireCd: 0.75, shots: 1, dmg: 1, range: 9, speed: 6, magnet: 2.4, orbit: 0, homing: 0, splash: 0, bounce: 0, pierce: 0, size: 1 };
 export const WEAPON = {
   cat:   { proj: 'yarn',   speed: 17, cdMul: 0.8 },
   dog:   { proj: 'ball',   speed: 14, bounce: 1 },
@@ -41,3 +41,11 @@ export const UPGRADES = [
   { id: 'range', icon: '🎯', name: 'Long range', apply: (s) => { s.range += 2; } },
 ];
 
+// Every LEGEND_EVERY levels you pick 1 of 3 legendary abilities instead (each only once).
+export const LEGEND_EVERY = 5;
+export const LEGENDARY = [
+  { id: 'homing', icon: '💘', name: 'Heart-seekers', desc: 'Shots home in on raccoons', apply: (s) => { s.homing = 1; } },
+  { id: 'splash', icon: '💥', name: 'Picnic Boom', desc: 'Hits pop and bonk nearby raccoons', apply: (s) => { s.splash = 1; } },
+  { id: 'ricochet', icon: '🔁', name: 'Ricochet', desc: 'Every shot bounces 2 more times', apply: (s) => { s.bounce += 2; } },
+  { id: 'giant', icon: '🌟', name: 'Mega Snacks', desc: 'Huge shots, +2 damage, pierce 1', apply: (s) => { s.size = 1.8; s.dmg += 2; s.pierce += 1; } },
+];
