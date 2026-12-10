@@ -57,6 +57,9 @@ let leaderId = myId;
 let players = [];            // [{ id, screen, animal, nickname, joinedAt }]
 let lastSnap = null;
 let lastSnapAt = 0;
+let leaderCount = 0;         // active player count reported by the leader in snapshots
+const lastInputAt = new Map(); // leader: playerId -> performance.now() of last input
+const ACTIVE_MS = 8000;      // no input for 8s (locked phone, closed tab) → not counted
 
 let pendingInput = null, inputDirty = false;
 let pendingSnap = null;
@@ -70,8 +73,27 @@ export const isOnline = () => ONLINE;
 export const isLeader = () => leaderId === myId;
 export const getLeaderId = () => leaderId;
 export const getPlayers = () => players;
-/** players who actually play (excludes the projector screen) — use for wave scaling */
-export const playerCount = () => Math.max(1, players.filter((p) => !p.screen).length);
+/**
+ * Players actually playing right now (excludes the projector screen) — use for wave scaling.
+ * Leader: presence ∩ sent input in the last 8s (locked phones / AFK tabs drop out fast).
+ * Others: the number the leader put into the last snapshot, so every HUD shows the same value.
+ */
+export function playerCount() {
+  const present = players.filter((p) => !p.screen);
+  if (!ONLINE) return 1;
+  if (isLeader()) {
+    const now = performance.now();
+    const active = present.filter((p) => now - (lastInputAt.get(p.id) ?? -1e9) < ACTIVE_MS).length;
+    return Math.max(1, active || present.length);
+  }
+  if (leaderCount && snapshotAgeMs() < 3000) return leaderCount;
+  return Math.max(1, present.length);
+}
+/** For debugging/HUD: { present, active } as seen by this client. */
+export function playerStats() {
+  const present = players.filter((p) => !p.screen).length;
+  return { present, active: playerCount(), leader: isLeader() };
+}
 export const getLastSnapshot = () => lastSnap;
 
 export const onSnapshot = (cb) => cbs.snap.push(cb);        // (snap, ageMs)
@@ -108,6 +130,7 @@ export async function connect({ screen = false, animal = 'cat', nickname = '' } 
       if (isLeader() || !payload) return;
       lastSnap = payload.s;
       lastSnapAt = performance.now();
+      leaderCount = payload.n | 0;
       emit('snap', payload.s, Math.max(0, Date.now() - payload.t));
     })
     .on('broadcast', { event: 'evt' }, ({ payload }) => {
@@ -117,7 +140,7 @@ export async function connect({ screen = false, animal = 'cat', nickname = '' } 
   // input channel object is used by everybody for sending; only the leader subscribes
   inputCh = sb.channel(`picnic-in:${ROOM}`, { config: { broadcast: { self: false, ack: false } } });
   inputCh.on('broadcast', { event: 'in' }, ({ payload }) => {
-    if (isLeader() && payload?.id) emit('inputs', payload.id, payload.d);
+    if (isLeader() && payload?.id) gotInput(payload.id, payload.d);
   });
 
   await new Promise((resolve) => {
@@ -145,7 +168,7 @@ export async function connect({ screen = false, animal = 'cat', nickname = '' } 
 export function sendInput(input) {
   pendingInput = input;
   inputDirty = true;
-  if (isLeader()) emit('inputs', myId, input); // leader-phone feeds itself locally
+  if (isLeader()) gotInput(myId, input); // leader-phone feeds itself locally
 }
 
 /** Leader → everyone. Call every frame; actually sent at snapHz(players). Round numbers to keep it small. */
@@ -205,6 +228,7 @@ export async function topRuns(limit = 5) {
   if (!ONLINE) return [];
   const { data, error } = await sb.from('runs')
     .select('wave_reached,max_players,treats_left,duration_s,created_at')
+    .eq('room', ROOM)
     .order('wave_reached', { ascending: false })
     .order('max_players', { ascending: false })
     .limit(limit);
@@ -223,12 +247,17 @@ export async function topDefenders(limit = 5) {
 // ---------- internals ----------
 function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
 
+function gotInput(id, d) {
+  lastInputAt.set(id, performance.now());
+  emit('inputs', id, d);
+}
+
 function onPresenceSync() {
   const state = stateCh.presenceState();
   const list = [];
   for (const key of Object.keys(state)) {
     const p = state[key][0];
-    if (p && p.id) list.push({ id: p.id, screen: !!p.screen, animal: p.animal, nickname: p.nickname, joinedAt: p.joinedAt || 0 });
+    if (p && p.id) list.push({ id: p.id, screen: !!p.screen, bot: !!p.bot, animal: p.animal, nickname: p.nickname, joinedAt: p.joinedAt || 0 });
   }
   if (!list.find((p) => p.id === myId)) list.push(me);
   players = list;
@@ -238,7 +267,9 @@ function onPresenceSync() {
 
 // Leader = a screen if any, else earliest joiner; ties broken by id. Same result on every client.
 function electLeader() {
-  const sorted = [...players].sort((a, b) =>
+  // bots (tools/bots.mjs) can't simulate — never elect them while a real client exists
+  const real = players.filter((p) => !p.bot);
+  const sorted = [...(real.length ? real : players)].sort((a, b) =>
     (b.screen - a.screen) || (a.joinedAt - b.joinedAt) || (a.id < b.id ? -1 : 1));
   const next = sorted[0]?.id || myId;
   if (next === leaderId) return;
@@ -252,7 +283,7 @@ function electLeader() {
     sb.removeChannel(inputCh);
     inputCh = sb.channel(`picnic-in:${ROOM}`, { config: { broadcast: { self: false, ack: false } } });
     inputCh.on('broadcast', { event: 'in' }, ({ payload }) => {
-      if (isLeader() && payload?.id) emit('inputs', payload.id, payload.d);
+      if (isLeader() && payload?.id) gotInput(payload.id, payload.d);
     });
   }
   if (now !== was) emit('leader', now, lastSnap);
@@ -269,7 +300,7 @@ function startTimers() {
 
   const tickSnap = () => {
     if (isLeader() && pendingSnap) {
-      stateCh.send({ type: 'broadcast', event: 'snap', payload: { t: Date.now(), s: pendingSnap } });
+      stateCh.send({ type: 'broadcast', event: 'snap', payload: { t: Date.now(), n: playerCount(), s: pendingSnap } });
       pendingSnap = null;
     }
     snapTimer = setTimeout(tickSnap, 1000 / snapHz(players.length));
