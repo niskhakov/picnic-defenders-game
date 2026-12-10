@@ -192,7 +192,7 @@ export function createGame(scene, ui) {
     burst(rc.x, 1.2, rc.z, '#ffffff', 5, 3);
     if (rc.treat) {
       const t = rc.treat;
-      t.state = 'ground'; t.carrier = null; t.x = rc.x; t.z = rc.z;
+      t.state = 'ground'; t.carrier = null; t.x = rc.x; t.z = rc.z; t.groundAt = G.time;
       t.mesh.position.set(t.x, 0.09, t.z);
       rc.treat = null;
     }
@@ -294,9 +294,18 @@ export function createGame(scene, ui) {
   // ---------- treats on the ground: walk over them to bring them home ----------
   function updateTreats(dt, me) {
     for (const t of G.treats) {
+      if (t.state !== 'ground' && t.state !== 'lost') t.mesh.visible = true;
       if (t.state === 'ground') {
         t.mesh.position.y = 0.09 + Math.abs(Math.sin(G.time * 5)) * 0.25;
         t.mesh.rotation.y += dt * 3;
+        const age = G.time - (t.groundAt ?? G.time);
+        t.mesh.visible = age < 4.5 || Math.floor(G.time * 8) % 2 === 0;
+        if (age > 6) {
+          // nobody picked it up: it hops back to the blanket on its own
+          t.state = 'returning'; t.anim = 0; t.from = { x: t.x, z: t.z }; t.mesh.visible = true;
+          burst(t.x, 0.6, t.z, '#ffd36e', 6, 3);
+          continue;
+        }
         if (players(me).some((p) => Math.hypot(t.x - p.x, t.z - p.z) < 1.1)) {
           t.state = 'returning'; t.anim = 0; t.from = { x: t.x, z: t.z };
           G.saves++;
@@ -602,6 +611,7 @@ export function createGame(scene, ui) {
     for (const t of G.treats) {
       if (t.state === 'returning') setTreatHome(t);
       if (t.state === 'carried' && !t.carrier) { t.state = 'ground'; }
+      if (t.state === 'ground') t.groundAt = G.time;
     }
     if (G.phase === 'over') G.overAt = G.time;
   };
