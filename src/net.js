@@ -114,6 +114,7 @@ export async function connect({ screen = false, animal = 'cat', nickname = '' } 
   if (!ONLINE) {
     console.info('[net] offline solo mode (set Supabase url/key in src/net.js)');
     emit('players', players);
+    watchForUpdates();
     return { online: false, leader: true };
   }
 
@@ -134,6 +135,7 @@ export async function connect({ screen = false, animal = 'cat', nickname = '' } 
       emit('snap', payload.s, Math.max(0, Date.now() - payload.t));
     })
     .on('broadcast', { event: 'evt' }, ({ payload }) => {
+      if (payload?.type === 'update') { checkForUpdate(); return; }
       emit('event', payload.type, payload.data, payload.from);
     });
 
@@ -161,6 +163,7 @@ export async function connect({ screen = false, animal = 'cat', nickname = '' } 
   // the very first leader never goes through a leader *change*, so subscribe here too
   if (isLeader() && inputCh.state !== 'joined' && inputCh.state !== 'joining') inputCh.subscribe();
   startTimers();
+  watchForUpdates();
   return { online: true, leader: isLeader() };
 }
 
@@ -312,3 +315,74 @@ function startTimers() {
 // If the leader vanished without presence noticing yet, snapshots stop; presence
 // sync (leave event) will re-elect. Expose staleness so the UI can show "reconnecting…".
 export const snapshotAgeMs = () => (lastSnapAt ? performance.now() - lastSnapAt : Infinity);
+
+// ---------- auto-update: reload everyone when a new Vercel deploy is live ----------
+// Compares the bundle referenced by the live index.html with the one this page runs.
+// The first client to notice tells the others over Realtime. Reload waits for a safe
+// moment (not mid-wave), so a deploy during the event doesn't wreck a running wave.
+const UPDATE_POLL_MS = 20000;
+const MAX_WAIT_MS = 120000;           // reload anyway after 2 min even if waves keep going
+const RELOAD_FLAG = 'pd-reloaded-for-update';
+let updateTimer = null, updateFoundAt = 0, updateChecking = false, announced = false;
+
+/** true on the first load after an auto-update reload — main.js can skip the start screen */
+export const reloadedForUpdate = (() => {
+  try { const v = sessionStorage.getItem(RELOAD_FLAG); sessionStorage.removeItem(RELOAD_FLAG); return !!v; } catch { return false; }
+})();
+let autoReload = true;
+/** main.js can take over: setAutoReload(false) + onUpdateAvailable(cb) and call reloadNow() itself */
+export const setAutoReload = (v) => { autoReload = !!v; };
+const updateCbs = [];
+export const onUpdateAvailable = (cb) => updateCbs.push(cb);
+export function reloadNow() {
+  try { sessionStorage.setItem(RELOAD_FLAG, '1'); } catch { /* private mode */ }
+  location.reload();
+}
+
+const bundleOf = (html) => (html.match(/\/assets\/[\w.-]+\.js/) || [])[0] || null;
+const runningBundle = () => {
+  if (typeof document === 'undefined') return null;
+  const el = [...document.querySelectorAll('script[src]')].find((e) => /\/assets\/[\w.-]+\.js/.test(e.src));
+  return el ? new URL(el.src).pathname : null;   // null in `vite dev` → feature off
+};
+
+export async function checkForUpdate() {
+  const mine = runningBundle();
+  if (!mine || updateChecking || updateFoundAt) return !!updateFoundAt;
+  updateChecking = true;
+  try {
+    const res = await fetch(`${location.pathname}?_v=${Date.now()}`, { cache: 'no-store' });
+    const live = res.ok ? bundleOf(await res.text()) : null;
+    if (live && live !== mine) {
+      updateFoundAt = performance.now();
+      console.info('[net] new version deployed:', live);
+      if (!announced && ONLINE && stateCh) { announced = true; stateCh.send({ type: 'broadcast', event: 'evt', payload: { type: 'update', from: myId } }); }
+      updateCbs.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
+    }
+  } catch { /* offline — try later */ } finally { updateChecking = false; }
+  return !!updateFoundAt;
+}
+
+function safeToReload() {
+  if (typeof document !== 'undefined' && document.hidden) return true;
+  const ph = lastSnap?.ph;                       // 'wave' | 'break' | 'over' (from game.snapshot())
+  return ph !== 'wave' || performance.now() - updateFoundAt > MAX_WAIT_MS;
+}
+
+function watchForUpdates() {
+  if (updateTimer || !runningBundle()) return;
+  const tick = async () => {
+    await checkForUpdate();
+    if (updateFoundAt && autoReload && safeToReload()) {
+      // stagger so the leader handoff isn't a stampede
+      setTimeout(reloadNow, (isLeader() ? 2500 : 0) + Math.random() * 1500);
+      return;
+    }
+    updateTimer = setTimeout(tick, updateFoundAt ? 1000 : UPDATE_POLL_MS + Math.random() * 5000);
+  };
+  updateTimer = setTimeout(tick, 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
+}
+
+// start watching right away — also covers phones still sitting on the start screen
+if (typeof document !== 'undefined') watchForUpdates();
